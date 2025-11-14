@@ -1,0 +1,203 @@
+https: // chatgpt.com / share / 69176f03-85a4-800f-ab08-96af80b6e2dc 25 Practical SQL queries (examples for demo / interview) Run these against your DB to show skills.List all upcoming flight instances:
+SELECT fi.instance_id,
+    f.flight_number,
+    fi.departure,
+    fi.arrival,
+    a.name airline
+FROM flight_instances fi
+    JOIN flights f ON fi.flight_id = f.flight_id
+    JOIN airlines a ON f.airline_id = a.airline_id
+WHERE fi.departure >= datetime('now')
+ORDER BY fi.departure;
+Available seats count per instance:
+SELECT instance_id,
+    SUM(
+        CASE
+            WHEN is_booked = 0 THEN 1
+            ELSE 0
+        END
+    ) AS available_seats,
+    COUNT(*) AS total_seats
+FROM instance_seats
+GROUP BY instance_id;
+Top 5 busiest routes by number of bookings:
+SELECT f.origin,
+    f.destination,
+    COUNT(b.booking_id) AS bookings
+FROM bookings b
+    JOIN flight_instances fi ON b.instance_id = fi.instance_id
+    JOIN flights f ON fi.flight_id = f.flight_id
+GROUP BY f.origin,
+    f.destination
+ORDER BY bookings DESC
+LIMIT 5;
+Revenue per flight instance:
+SELECT fi.instance_id,
+    f.flight_number,
+    SUM(p.amount) as revenue
+FROM payments p
+    JOIN bookings b ON p.booking_id = b.booking_id
+    JOIN flight_instances fi ON b.instance_id = fi.instance_id
+    JOIN flights f ON fi.flight_id = f.flight_id
+GROUP BY fi.instance_id;
+Passenger booking history:
+SELECT *
+FROM vw_booking_summary
+WHERE passenger_name LIKE '%Rohit%';
+Find double - booking attempts recorded in audit_log:
+SELECT *
+FROM audit_log
+WHERE details LIKE '%already%';
+Seats occupancy rate:
+SELECT instance_id,
+    1.0 * SUM(is_booked) / COUNT(*) AS occupancy
+FROM instance_seats
+GROUP BY instance_id;
+Cancel a booking (
+    mark status
+    and free seats
+):
+UPDATE bookings
+SET status = 'Cancelled'
+WHERE booking_id = 10;
+List all bookings for a flight number on a date:
+SELECT b.*,
+    asw.seat_label
+FROM bookings b
+    JOIN booking_seats bs ON b.booking_id = bs.booking_id
+    JOIN aircraft_seats asw ON bs.seat_id = asw.seat_id
+    JOIN flight_instances fi ON b.instance_id = fi.instance_id
+    JOIN flights f ON fi.flight_id = f.flight_id
+WHERE f.flight_number = 'AE101'
+    AND date(fi.departure) = '2025-12-01';
+Flight load factor for a date range:
+SELECT f.flight_number,
+    SUM(
+        CASE
+            WHEN is.is_booked = 1 THEN 1
+            ELSE 0
+        END
+    ) as booked_seats,
+    COUNT(*) total_seats,
+    1.0 * SUM(
+        CASE
+            WHEN is.is_booked = 1 THEN 1
+            ELSE 0
+        END
+    ) / COUNT(*) as load_factor
+FROM flight_instances fi
+    JOIN flights f ON fi.flight_id = f.flight_id
+    JOIN instance_seats is ON fi.instance_id = is.instance_id
+WHERE fi.departure BETWEEN '2025-12-01' AND '2025-12-31'
+GROUP BY f.flight_number;
+Revenue by airline:
+SELECT a.name,
+    SUM(p.amount) total_revenue
+FROM payments p
+    JOIN bookings b ON p.booking_id = b.booking_id
+    JOIN flight_instances fi ON b.instance_id = fi.instance_id
+    JOIN flights f ON fi.flight_id = f.flight_id
+    JOIN airlines a ON f.airline_id = a.airline_id
+GROUP BY a.name;
+Frequent flyers (top passengers by bookings):
+SELECT passenger_name,
+    COUNT(*) bookings
+FROM bookings
+GROUP BY passenger_name
+ORDER BY bookings DESC
+LIMIT 10;
+Seats map for an instance (ordered):
+SELECT asw.seat_label,
+    asw.seat_class,
+    is.is_booked
+FROM instance_seats is
+    JOIN aircraft_seats asw ON is.seat_id = asw.seat_id
+WHERE is.instance_id = 1
+ORDER BY asw.seat_label;
+Average ticket price by class:
+SELECT asw.seat_class,
+    AVG(bs.price) avg_price
+FROM booking_seats bs
+    JOIN aircraft_seats asw ON bs.seat_id = asw.seat_id
+GROUP BY asw.seat_class;
+List flights delayed
+or cancelled:
+SELECT fi.instance_id,
+    f.flight_number,
+    fi.status,
+    fi.departure
+FROM flight_instances fi
+    JOIN flights f ON fi.flight_id = f.flight_id
+WHERE fi.status IN ('Delayed', 'Cancelled');
+Find seats left
+when trying to book (atomic check):
+SELECT COUNT(*)
+FROM instance_seats
+WHERE instance_id = 1
+    AND is_booked = 0;
+Payment failures:
+SELECT *
+FROM payments
+WHERE status = 'Failed';
+Audit timeline:
+SELECT *
+FROM audit_log
+ORDER BY event_time DESC
+LIMIT 50;
+Average bookings per day:
+SELECT date(booking_time) as day,
+    COUNT(*) cnt
+FROM bookings
+GROUP BY day
+ORDER BY day;
+Show passengers who have booked multiple seats in one booking:
+SELECT booking_id,
+    passenger_name,
+    COUNT(*) seats
+FROM bookings b
+    JOIN booking_seats bs ON b.booking_id = bs.booking_id
+GROUP BY booking_id
+HAVING COUNT(*) > 1;
+Seats freed in last 24 hours:
+SELECT *
+FROM audit_log
+WHERE event_time > datetime('now', '-1 day')
+    AND event_type = 'SeatFreed';
+Find cheapest flights for a route:
+SELECT fi.instance_id,
+    f.flight_number,
+    fi.base_price
+FROM flight_instances fi
+    JOIN flights f ON fi.flight_id = f.flight_id
+WHERE f.origin = 'BLR'
+    AND f.destination = 'DEL'
+ORDER BY fi.base_price
+LIMIT 5;
+Create temporary booking report (materialized - like): CREATE VIEW IF NOT EXISTS vw_revenue_by_day AS
+SELECT date(p.payment_time) as day,
+    SUM(p.amount) as revenue
+FROM payments p
+GROUP BY day;
+Seats per class available for an instance:
+SELECT asw.seat_class,
+    SUM(
+        CASE
+            WHEN is.is_booked = 0 THEN 1
+            ELSE 0
+        END
+    ) available
+FROM instance_seats is
+    JOIN aircraft_seats asw ON is.seat_id = asw.seat_id
+WHERE is.instance_id = 1
+GROUP BY asw.seat_class;
+Check integrity: seats in booking_seats must belong to aircraft for that instance (debugging):
+SELECT bs.*
+FROM booking_seats bs
+    JOIN bookings b ON bs.booking_id = b.booking_id
+    JOIN aircraft_seats asw ON bs.seat_id = asw.seat_id
+    JOIN flight_instances fi ON b.instance_id = fi.instance_id
+WHERE asw.aircraft_id != fi.aircraft_id;
+9
+) Folder structure (GitHub - ready) airline - reservation - sql / ├ ─ ─ README.md ├ ─ ─ schema.sql ├ ─ ─ seed.sql ├ ─ ─ triggers.sql ├ ─ ─ demo_queries.sql ├ ─ ─ airline.db # generated SQLite DB (optional, add to .gitignore if large)
+├ ─ ─ book_flight.py ├ ─ ─ requirements.txt └ ─ ─ docs / └ ─ ─ ER_diagram.png # create in draw.io or pen and export
+requirements.txt (Python deps): # minimal, only stdlib used; add 'tabulate' if you want pretty console outputs
